@@ -19,22 +19,21 @@ class StayImage
 
     public static function forProperty($propertyName, $storedImage = '')
     {
-        $propertyImages = [
-            'the azure residence' => 'azure.jpg',
-            'azure residence' => 'azure.jpg',
-            'casa amara' => 'Casa Amara.jpg',
-            'the coastal haven' => 'the coastal haven.jpg',
-            'coastal haven' => 'the coastal haven.jpg',
-            'serenity house' => 'serenity lodge.jpg',
-            'serenity lodge' => 'serenity lodge.jpg'
+        $propertyRooms = [
+            'Standard Garden View' => 'Standard Garden View',
+            'Standard Garden' => 'Standard Garden View',
+            'Cluster Standard Pool View' => 'Cluster Standard Pool View',
+            'Deluxe Garden View' => 'Deluxe Garden View',
+            'Deluxe Garden' => 'Deluxe Garden View',
+            'Cluster Deluxe Pool' => 'Cluster Deluxe Pool View',
+            'Cluster Deluxe' => 'Cluster Deluxe Pool View',
+            'premier garden villa' => 'Premier Garden Villa',
+            'premier pool view' => 'Premier Pool View'
         ];
 
         $name = strtolower(trim((string) $propertyName));
-        if (isset($propertyImages[$name])) {
-            $imagePath = 'img/' . $propertyImages[$name];
-            if (is_file(__DIR__ . '/../' . $imagePath)) {
-                return $imagePath;
-            }
+        if (isset($propertyRooms[$name])) {
+            return self::forRoom($propertyRooms[$name], $storedImage);
         }
 
         if (
@@ -46,7 +45,7 @@ class StayImage
             return $storedImage;
         }
 
-        return self::forRoom('', '');
+        return '';
     }
 
     public static function forRoom($roomName, $storedImage = '')

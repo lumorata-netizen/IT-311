@@ -104,7 +104,7 @@ $adminName = $auth->getUser()['full_name'];
         <header class="topbar">
             <div><small>ADMINISTRATION / GUEST SUPPORT</small><h1>Safety reports</h1></div>
         </header>
-        <div class="intro">Private reports submitted by guests during an active stay. Review the report, update its status, and provide a response. If the guest asked to move rooms, an eligible vacant room at the same property can be assigned here.</div>
+        <div class="intro">Private reports linked to a confirmed upcoming or current stay. Review the report, update its status, and provide a response. If the guest asked to move rooms, an eligible vacant room at the same property can be assigned here.</div>
         <?php if (isset($_SESSION['admin_report_message'])): ?>
             <div class="notice" role="status"><?= e($_SESSION['admin_report_message']) ?></div>
             <?php unset($_SESSION['admin_report_message']); ?>

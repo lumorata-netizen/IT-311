@@ -159,6 +159,8 @@ CREATE TABLE bookings (
     number_of_guests INT NOT NULL DEFAULT 1,
     price_per_night DECIMAL(10,2) NOT NULL,
     total_price DECIMAL(10,2) NOT NULL,
+    discount_percentage DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+    discount_amount DECIMAL(10,2) NOT NULL DEFAULT 0.00,
 
     booking_status ENUM(
         'pending',

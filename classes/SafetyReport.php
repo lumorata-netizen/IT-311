@@ -12,14 +12,20 @@ class SafetyReport
         $this->connection = $database->connect();
     }
 
-    public function create($guestId, $bookingId, $category, $description, $wantsRoomChange)
+    public function create(
+        int $guestId,
+        int $bookingId,
+        string $category,
+        string $description,
+        int $wantsRoomChange
+    ): bool
     {
         $bookingStatement = $this->connection->prepare(
             "SELECT booking_id, room_id
              FROM bookings
              WHERE booking_id = ? AND guest_id = ?
                AND booking_status IN ('confirmed', 'checked_in')
-               AND check_in <= CURDATE() AND check_out > CURDATE()
+               AND check_out > CURDATE()
              LIMIT 1"
         );
         $bookingStatement->bind_param('ii', $bookingId, $guestId);
@@ -100,7 +106,7 @@ class SafetyReport
         return $result->fetch_all(MYSQLI_ASSOC);
     }
 
-    public function getAvailableRooms($bookingId)
+    public function getAvailableRooms(int $bookingId): array
     {
         $statement = $this->connection->prepare(
             "SELECT candidate.room_id, candidate.room_name
@@ -110,7 +116,6 @@ class SafetyReport
              INNER JOIN properties property ON property.property_id = candidate.property_id
              WHERE current_booking.booking_id = ?
                AND current_booking.booking_status IN ('confirmed', 'checked_in')
-               AND current_booking.check_in <= CURDATE()
                AND current_booking.check_out > CURDATE()
                AND candidate.room_id <> current_booking.room_id
                AND candidate.room_status = 'available'
@@ -134,7 +139,13 @@ class SafetyReport
         return $rooms;
     }
 
-    public function handle($reportId, $adminId, $status, $response, $targetRoomId)
+    public function handle(
+        int $reportId,
+        int $adminId,
+        string $status,
+        string $response,
+        int $targetRoomId
+    ): array
     {
         if (!in_array($status, ['pending', 'reviewed', 'resolved'], true)) {
             return ['success' => false, 'message' => 'Select a valid report status.'];
@@ -165,10 +176,9 @@ class SafetyReport
             if ($targetRoomId > 0) {
                 if (!(int) $report['wants_room_change']
                     || !in_array($report['booking_status'], ['confirmed', 'checked_in'], true)
-                    || $report['check_in'] > date('Y-m-d')
                     || $report['check_out'] <= date('Y-m-d')) {
                     $this->connection->rollback();
-                    return ['success' => false, 'message' => 'A room transfer was not requested or the stay is no longer active.'];
+                    return ['success' => false, 'message' => 'A room transfer was not requested or the confirmed stay has ended.'];
                 }
                 if ((int) $report['transferred_to_room_id'] > 0) {
                     $this->connection->rollback();
@@ -234,15 +244,17 @@ class SafetyReport
 
             $update = $this->connection->prepare(
                 "UPDATE safety_reports
-                 SET status = ?, admin_notes = ?, resolved_by = ?, resolved_at = NOW(),
+                 SET status = ?, admin_notes = ?, resolved_by = ?,
+                     resolved_at = CASE WHEN ? = 'resolved' THEN NOW() ELSE NULL END,
                      transferred_to_room_id = CASE WHEN ? > 0 THEN ? ELSE transferred_to_room_id END
                  WHERE report_id = ?"
             );
             $update->bind_param(
-                'ssiiii',
+                'ssisiii',
                 $status,
                 $response,
                 $adminId,
+                $status,
                 $targetRoomId,
                 $targetRoomId,
                 $reportId

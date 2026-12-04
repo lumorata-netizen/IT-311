@@ -129,11 +129,13 @@ try {
     }
 
     $reservationResult = $connection->query(
-        "SELECT g.full_name AS guest_name, b.booking_reference,
+        "SELECT b.booking_id, b.booking_status AS status_code,
+                g.full_name AS guest_name, b.booking_reference,
                 p.property_name, r.room_name,
                 b.check_in, b.check_out, DATEDIFF(b.check_out, b.check_in) AS nights,
                 b.number_of_guests,
-                b.total_price, b.booking_status, b.special_requests,
+                b.total_price, b.discount_percentage, b.discount_amount,
+                b.booking_status, b.special_requests,
                 pay.payment_method, pay.payment_reference, pay.payment_status,
                 p.property_type AS category_name
          FROM bookings b
@@ -147,15 +149,21 @@ try {
     if ($reservationResult) {
         while ($row = $reservationResult->fetch_assoc()) {
             $reservations[] = [
+                'id' => (int) $row['booking_id'],
                 'guest' => $row['guest_name'],
                 'reference' => $row['booking_reference'],
                 'property' => $row['property_name'],
                 'room' => $row['room_name'],
+                'check_in_date' => $row['check_in'],
+                'check_out_date' => $row['check_out'],
                 'guests' => (int) $row['number_of_guests'],
                 'nights' => (int) $row['nights'],
                 'date' => date('F j', strtotime($row['check_in']))
                     . '–' . date('F j, Y', strtotime($row['check_out'])),
                 'amount' => (float) $row['total_price'],
+                'discount_percentage' => (float) $row['discount_percentage'],
+                'discount_amount' => (float) $row['discount_amount'],
+                'status_code' => $row['status_code'],
                 'status' => ucfirst($row['booking_status']),
                 'payment_method' => $row['payment_method'] ? ucwords(str_replace('_', ' ', $row['payment_method'])) : 'Not recorded',
                 'payment_reference' => $row['payment_reference'] ?: '—',
@@ -576,6 +584,38 @@ table {
     width: 100%;
     border-collapse: collapse;
     min-width: 650px;
+}
+
+.reservation-table {
+    min-width: 1120px;
+}
+
+.reservation-actions {
+    min-width: 165px;
+    white-space: nowrap;
+}
+
+.reservation-action {
+    margin: 3px 4px 3px 0;
+    padding: 7px 9px;
+    border: 0;
+    border-radius: 5px;
+    background: #467c50;
+    color: white;
+    cursor: pointer;
+    font: inherit;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.reservation-action[data-action="rejected"],
+.reservation-action[data-action="cancelled"] {
+    background: #a45c50;
+}
+
+.reservation-action:disabled {
+    cursor: wait;
+    opacity: .6;
 }
 
 th {
@@ -1147,7 +1187,7 @@ footer {
 
         <div class="table-container">
 
-            <table>
+            <table class="reservation-table">
 
                 <thead>
 
@@ -1161,6 +1201,7 @@ footer {
                         <th>REQUESTS</th>
                         <th>AMOUNT</th>
                         <th>STATUS</th>
+                        <th>ACTIONS</th>
                     </tr>
 
                 </thead>
@@ -1185,14 +1226,63 @@ footer {
 
                             <td><?= e($reservation['special_requests']) ?></td>
 
-                            <td>₱<?= number_format($reservation['amount']) ?></td>
+                            <td>
+                                ₱<?= number_format($reservation['amount'], 2) ?>
+                                <?php if ($reservation['discount_percentage'] > 0): ?>
+                                    <br><small><?= number_format($reservation['discount_percentage'], 0) ?>% discount (−₱<?= number_format($reservation['discount_amount'], 2) ?>)</small>
+                                <?php endif; ?>
+                            </td>
 
                             <td>
-
                                 <span class="badge <?= strtolower($reservation['status']) ?>">
                                     <?= e($reservation['status']) ?>
                                 </span>
 
+                            </td>
+
+                            <td class="reservation-actions">
+                                <?php if (
+                                    $reservation['status_code'] === 'pending'
+                                    && $reservation['check_out_date'] > date('Y-m-d')
+                                ): ?>
+                                    <button
+                                        type="button"
+                                        class="reservation-action"
+                                        data-id="<?= (int) $reservation['id'] ?>"
+                                        data-action="confirmed"
+                                    >Approve</button>
+                                    <button
+                                        type="button"
+                                        class="reservation-action"
+                                        data-id="<?= (int) $reservation['id'] ?>"
+                                        data-action="rejected"
+                                    >Decline</button>
+                                    <button
+                                        type="button"
+                                        class="reservation-action"
+                                        data-id="<?= (int) $reservation['id'] ?>"
+                                        data-action="cancelled"
+                                    >Cancel</button>
+                                <?php elseif ($reservation['status_code'] === 'pending'): ?>
+                                    <button
+                                        type="button"
+                                        class="reservation-action"
+                                        data-id="<?= (int) $reservation['id'] ?>"
+                                        data-action="cancelled"
+                                    >Cancel</button>
+                                <?php elseif (
+                                    $reservation['status_code'] === 'confirmed'
+                                    && $reservation['check_in_date'] > date('Y-m-d')
+                                ): ?>
+                                    <button
+                                        type="button"
+                                        class="reservation-action"
+                                        data-id="<?= (int) $reservation['id'] ?>"
+                                        data-action="cancelled"
+                                    >Cancel</button>
+                                <?php else: ?>
+                                    <small>—</small>
+                                <?php endif; ?>
                             </td>
 
                         </tr>
@@ -1357,6 +1447,46 @@ footer {
     </footer>
 
 </main>
+
+<input type="hidden" id="adminCsrf" value="<?= e($csrfToken) ?>">
+<script>
+document.querySelectorAll('.reservation-action').forEach(function (button) {
+    button.addEventListener('click', function () {
+        const actionLabel = button.textContent.trim().toLowerCase();
+        if (!confirm('Are you sure you want to ' + actionLabel + ' this reservation?')) {
+            return;
+        }
+
+        button.disabled = true;
+        const formData = new FormData();
+        formData.append('csrf_token', document.getElementById('adminCsrf').value);
+        formData.append('booking_id', button.dataset.id);
+        formData.append('action', button.dataset.action);
+
+        fetch('../ajax/update_booking.php', {
+            method: 'POST',
+            body: formData,
+            credentials: 'same-origin',
+            headers: {'Accept': 'application/json'}
+        })
+        .then(function (response) {
+            return response.json();
+        })
+        .then(function (result) {
+            if (result.success) {
+                window.location.reload();
+                return;
+            }
+            alert(result.message || 'Unable to update reservation.');
+            button.disabled = false;
+        })
+        .catch(function () {
+            alert('Unable to update reservation.');
+            button.disabled = false;
+        });
+    });
+});
+</script>
 
 </body>
 </html>

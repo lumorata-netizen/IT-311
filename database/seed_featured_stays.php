@@ -26,7 +26,9 @@ $stays = [
     ['The Azure Residence', 4500, 'A luxury hotel stay with welcoming resort amenities.', 'Luxury Hotel', 'Standard Garden View', 4],
     ['Casa Amara', 3200, 'A standard homestay with comfortable, relaxing spaces.', 'Standard Homestay', 'Cluster Standard Pool View', 4],
     ['The Coastal Haven', 3800, 'A beach and pool resort designed for a relaxing getaway.', 'Beach/Pool Resort', 'Deluxe Garden View', 4],
-    ['Serenity House', 2800, 'A standard homestay in a comfortable, refreshing atmosphere.', 'Standard Homestay', 'Cluster Deluxe Pool View', 4]
+    ['Serenity House', 2800, 'A standard homestay in a comfortable, refreshing atmosphere.', 'Standard Homestay', 'Cluster Deluxe Pool View', 4],
+    ['Premier Garden Villa', 10000, 'A private garden villa stay with premium resort amenities.', 'Luxury Hotel', 'Premier Garden Villa', 7],
+    ['Premier Pool View', 9500, 'A premier pool-view stay with resort amenities.', 'Luxury Hotel', 'Premier Pool View', 7]
 ];
 $resortAddress = 'Misibis Bay Resort, Cagraray Island, Sitio Mosboron, Misibis, Bacacay, 4509 Albay';
 
@@ -95,57 +97,6 @@ foreach ($stays as $stay) {
             $price,
             $capacity
         );
-        $insertRoom->execute();
-        $insertRoom->close();
-    }
-}
-
-$additionalRooms = [
-    ['Premier Garden Villa', 10000, 7],
-    ['Premier Pool View', 9500, 7]
-];
-$azureStatement = $connection->prepare(
-    "SELECT property_id FROM properties WHERE property_name = 'The Azure Residence' LIMIT 1"
-);
-$azureStatement->execute();
-$azure = $azureStatement->get_result()->fetch_assoc();
-$azureStatement->close();
-
-if (!$azure) {
-    fwrite(STDERR, "The Azure Residence property could not be found.\n");
-    exit(1);
-}
-$azurePropertyId = (int) $azure['property_id'];
-
-foreach ($additionalRooms as $room) {
-    [$roomName, $price, $capacity] = $room;
-    $roomStatement = $connection->prepare(
-        "SELECT room_id FROM rooms WHERE property_id = ? AND room_name = ? LIMIT 1"
-    );
-    $roomStatement->bind_param('is', $azurePropertyId, $roomName);
-    $roomStatement->execute();
-    $existingRoom = $roomStatement->get_result()->fetch_assoc();
-    $roomStatement->close();
-
-    $description = 'Comfortable accommodation for your stay.';
-    if ($existingRoom) {
-        $roomId = (int) $existingRoom['room_id'];
-        $updateRoom = $connection->prepare(
-            "UPDATE rooms
-             SET description = ?, price_per_night = ?, capacity = ?,
-                 room_image = NULL, room_status = 'available'
-             WHERE room_id = ?"
-        );
-        $updateRoom->bind_param('sdii', $description, $price, $capacity, $roomId);
-        $updateRoom->execute();
-        $updateRoom->close();
-    } else {
-        $insertRoom = $connection->prepare(
-            "INSERT INTO rooms
-             (property_id, room_name, description, price_per_night, capacity, room_image, room_status)
-             VALUES (?, ?, ?, ?, ?, NULL, 'available')"
-        );
-        $insertRoom->bind_param('issdi', $azurePropertyId, $roomName, $description, $price, $capacity);
         $insertRoom->execute();
         $insertRoom->close();
     }

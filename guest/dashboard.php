@@ -11,6 +11,21 @@ require_once __DIR__ . '/../classes/StayImage.php';
 $auth = new Auth();
 $user = $auth->getUser();
 $isGuest = $user !== null && $auth->hasRole('guest');
+$bookingFormValues = $_SESSION['booking_form_values'] ?? [];
+$bookingFormValues = is_array($bookingFormValues) ? $bookingFormValues : [];
+$bookingFormError = is_string($_SESSION['booking_form_error'] ?? null)
+    ? $_SESSION['booking_form_error']
+    : '';
+$bookingNotice = is_string($_SESSION['booking_notice'] ?? null)
+    ? $_SESSION['booking_notice']
+    : '';
+$bookingNoticeType = ($_SESSION['booking_notice_type'] ?? '') === 'success' ? 'success' : 'error';
+unset(
+    $_SESSION['booking_form_values'],
+    $_SESSION['booking_form_error'],
+    $_SESSION['booking_notice'],
+    $_SESSION['booking_notice_type']
+);
 
 if ($user !== null && !$isGuest) {
     if ($user['role'] === 'owner') {
@@ -31,14 +46,18 @@ if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
 $csrfToken = $_SESSION['csrf_token'];
+$safetyReportFormValues = $_SESSION['safety_report_form_values'] ?? [];
+$safetyReportFormValues = is_array($safetyReportFormValues) ? $safetyReportFormValues : [];
+unset($_SESSION['safety_report_form_values']);
 
-function e($value)
+function e($value): string
 {
     return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 }
 
 $accommodations = [];
 $guestBookings = [];
+$reportableBookings = [];
 $safetyReports = [];
 $reportError = '';
 
@@ -51,6 +70,10 @@ if ($isGuest) {
         $reportError = 'Your bookings or safety reports could not be loaded. Please refresh the page.';
     }
 }
+
+$reportableBookings = array_values(array_filter($guestBookings, static function ($booking) {
+    return (int) ($booking['is_reportable_stay'] ?? 0) === 1;
+}));
 
 try {
     require_once __DIR__ . '/../config/Database.php';
@@ -724,6 +747,27 @@ if ($destination !== '') {
             background: var(--cream);
             border-radius: 8px;
             padding: 14px;
+        }
+
+        .booking-notice {
+            margin: 0 0 18px;
+            padding: 12px 14px;
+            border-radius: 8px;
+        }
+
+        .booking-notice.success {
+            background: #e8f3e8;
+            color: #356b40;
+        }
+
+        .booking-notice.error {
+            background: #f8eaea;
+            color: #9a4545;
+        }
+
+        .booking-discount {
+            color: #356b40;
+            font-weight: 700;
         }
 
         /* EMPTY SEARCH */
@@ -1400,6 +1444,12 @@ if ($destination !== '') {
 
         </div>
 
+        <?php if ($bookingNotice !== ''): ?>
+            <div class="booking-notice <?= e($bookingNoticeType) ?>" role="status">
+                <?= e($bookingNotice) ?>
+            </div>
+        <?php endif; ?>
+
         <?php if (!$isGuest): ?>
             <div class="booking-placeholder">
                 <h3>Sign in to see your reservations.</h3>
@@ -1426,6 +1476,12 @@ if ($destination !== '') {
                                 <div>
                                     <span class="booking-total-label">Total</span>
                                     <strong class="booking-total">₱<?= number_format((float) $booking['total_price'], 2) ?></strong>
+                                    <?php if ((float) $booking['discount_percentage'] > 0): ?>
+                                        <small class="booking-discount">
+                                            <?= number_format((float) $booking['discount_percentage'], 0) ?>% long-stay discount
+                                            (−₱<?= number_format((float) $booking['discount_amount'], 2) ?>)
+                                        </small>
+                                    <?php endif; ?>
                                 </div>
                             </div>
                         </div>
@@ -1482,34 +1538,35 @@ if ($destination !== '') {
         <div class="report-panel">
             <form class="report-form" method="post" action="send_safety_report.php" onsubmit="return confirm('Send this private safety report to the StayScape administration team?');">
                 <h3>Report inappropriate behavior</h3>
-                <p class="report-note">Use this confidential form to report unsafe or inappropriate activity connected with a room you are currently staying in. A team administrator will review and respond here.</p>
+                <p class="report-note">Use this confidential form to report unsafe or inappropriate conditions connected with a confirmed upcoming or current stay. A team administrator will review and respond here.</p>
                 <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
-                <label for="report_booking">Current stay</label>
+                <label for="report_booking">Confirmed stay</label>
                 <select id="report_booking" name="booking_id" required>
-                    <option value="">Choose your active room</option>
-                    <?php foreach ($guestBookings as $booking): ?>
-                        <?php if ((int) $booking['is_active_stay'] === 1): ?>
-                            <option value="<?= (int) $booking['booking_id'] ?>">
-                                <?= e($booking['property_name'] . ' — ' . $booking['room_name'] . ' (' . $booking['booking_reference'] . ')') ?>
-                            </option>
-                        <?php endif; ?>
+                    <option value="" <?= empty($safetyReportFormValues['booking_id']) ? 'selected' : '' ?>>Choose your confirmed stay</option>
+                    <?php foreach ($reportableBookings as $booking): ?>
+                        <option
+                            value="<?= (int) $booking['booking_id'] ?>"
+                            <?= (string) ($safetyReportFormValues['booking_id'] ?? '') === (string) $booking['booking_id'] ? 'selected' : '' ?>
+                        >
+                            <?= e($booking['property_name'] . ' — ' . $booking['room_name'] . ' (' . $booking['booking_reference'] . ')') ?>
+                        </option>
                     <?php endforeach; ?>
                 </select>
                 <label for="report_category">What is your report about?</label>
                 <select id="report_category" name="category" required>
-                    <option value="">Select a category</option>
-                    <option value="unwanted_behavior">Inappropriate behavior</option>
-                    <option value="unsafe_situation">Personal safety concern</option>
-                    <option value="discrimination">Harassment or discrimination</option>
-                    <option value="accommodation">Accommodation or room concern</option>
-                    <option value="other">Other</option>
+                    <option value="" <?= empty($safetyReportFormValues['category']) ? 'selected' : '' ?>>Select a category</option>
+                    <option value="unwanted_behavior" <?= ($safetyReportFormValues['category'] ?? '') === 'unwanted_behavior' ? 'selected' : '' ?>>Inappropriate behavior</option>
+                    <option value="unsafe_situation" <?= ($safetyReportFormValues['category'] ?? '') === 'unsafe_situation' ? 'selected' : '' ?>>Personal safety concern</option>
+                    <option value="discrimination" <?= ($safetyReportFormValues['category'] ?? '') === 'discrimination' ? 'selected' : '' ?>>Harassment or discrimination</option>
+                    <option value="accommodation" <?= ($safetyReportFormValues['category'] ?? '') === 'accommodation' ? 'selected' : '' ?>>Accommodation or room concern</option>
+                    <option value="other" <?= ($safetyReportFormValues['category'] ?? '') === 'other' ? 'selected' : '' ?>>Other</option>
                 </select>
                 <label for="report_description">What happened?</label>
-                <textarea id="report_description" name="description" rows="5" minlength="10" maxlength="5000" placeholder="Share only the information needed for the team to understand and respond." required></textarea>
-                <label><input type="checkbox" name="wants_room_change" value="1"> I would like the team to contact me about changing rooms.</label>
-                <button class="book-button" type="submit" <?= count(array_filter($guestBookings, function ($booking) { return (int) $booking['is_active_stay'] === 1; })) === 0 ? 'disabled' : '' ?>>Send report</button>
-                <?php if (count(array_filter($guestBookings, function ($booking) { return (int) $booking['is_active_stay'] === 1; })) === 0): ?>
-                    <p class="report-note">Reports can be linked to an active stay with confirmed reservation dates. If you need immediate assistance, contact hotel staff directly.</p>
+                <textarea id="report_description" name="description" rows="5" minlength="10" maxlength="5000" placeholder="Share only the information needed for the team to understand and respond." required><?= e($safetyReportFormValues['description'] ?? '') ?></textarea>
+                <label><input type="checkbox" name="wants_room_change" value="1" <?= ($safetyReportFormValues['wants_room_change'] ?? '') === '1' ? 'checked' : '' ?>> I would like the team to contact me about changing rooms.</label>
+                <button class="book-button" type="submit" <?= count($reportableBookings) === 0 ? 'disabled' : '' ?>>Send report</button>
+                <?php if (count($reportableBookings) === 0): ?>
+                    <p class="report-note">A confirmed upcoming or current stay is required. If you need immediate assistance, contact hotel staff directly.</p>
                 <?php endif; ?>
             </form>
 
@@ -1608,7 +1665,7 @@ if ($destination !== '') {
 </div>
 
 <?php if ($isGuest): ?>
-<div class="booking-modal<?= $selectedStay ? ' open' : '' ?>" id="bookingModal" role="dialog" aria-modal="true" aria-labelledby="bookingTitle">
+<div class="booking-modal<?= $selectedStay || $bookingFormError !== '' ? ' open' : '' ?>" id="bookingModal" role="dialog" aria-modal="true" aria-labelledby="bookingTitle">
     <div class="booking-dialog">
         <div class="section-header">
             <div>
@@ -1618,9 +1675,9 @@ if ($destination !== '') {
             <button type="button" id="closeBooking" class="view-all" style="border:none;background:none;cursor:pointer;">Close ×</button>
         </div>
 
-        <form id="bookingForm" enctype="multipart/form-data">
+        <form id="bookingForm" method="post" action="../ajax/book.php" enctype="multipart/form-data">
             <input type="hidden" name="csrf_token" value="<?= e($csrfToken) ?>">
-            <input type="hidden" name="room_id" id="roomId" value="<?= $selectedStay ? (int) $selectedStay['room_id'] : '' ?>">
+            <input type="hidden" name="room_id" id="roomId" value="<?= $selectedStay ? (int) $selectedStay['room_id'] : e($bookingFormValues['room_id'] ?? '') ?>">
 
             <div class="booking-grid">
                 <div class="booking-full">
@@ -1628,44 +1685,47 @@ if ($destination !== '') {
                 </div>
                 <div>
                     <label for="checkIn">CHECK-IN</label>
-                    <input type="date" id="checkIn" name="check_in" min="<?= e($today) ?>" autocomplete="off" required>
+                    <input type="date" id="checkIn" name="check_in" min="<?= e($today) ?>" value="<?= e($bookingFormValues['check_in'] ?? '') ?>" autocomplete="off" required>
                 </div>
                 <div>
                     <label for="checkOut">CHECK-OUT</label>
-                    <input type="date" id="checkOut" name="check_out" min="<?= e($tomorrow) ?>" autocomplete="off" required>
+                    <input type="date" id="checkOut" name="check_out" min="<?= e($tomorrow) ?>" value="<?= e($bookingFormValues['check_out'] ?? '') ?>" autocomplete="off" required>
                 </div>
                 <div>
                     <label for="guestCount">NUMBER OF GUESTS</label>
-                    <input type="number" id="guestCount" name="number_of_guests" min="1" max="<?= $selectedStay ? (int) $selectedStay['capacity'] : '' ?>" value="1" required>
+                    <input type="number" id="guestCount" name="number_of_guests" min="1" max="<?= $selectedStay ? (int) $selectedStay['capacity'] : '' ?>" value="<?= e($bookingFormValues['number_of_guests'] ?? '1') ?>" required>
                 </div>
                 <div>
                     <label for="paymentMethod">PAYMENT METHOD</label>
                     <select id="paymentMethod" name="payment_method" required>
-                        <option value="cash">Cash</option>
-                        <option value="bank_transfer">Bank Transfer</option>
-                        <option value="other">Other</option>
+                        <option value="cash" <?= ($bookingFormValues['payment_method'] ?? 'cash') === 'cash' ? 'selected' : '' ?>>Cash</option>
+                        <option value="bank_transfer" <?= ($bookingFormValues['payment_method'] ?? '') === 'bank_transfer' ? 'selected' : '' ?>>Bank Transfer</option>
+                        <option value="other" <?= ($bookingFormValues['payment_method'] ?? '') === 'other' ? 'selected' : '' ?>>Other</option>
                     </select>
                 </div>
                 <div>
                     <label for="paymentReference">PAYMENT REFERENCE (OPTIONAL)</label>
-                    <input type="text" id="paymentReference" name="payment_reference" maxlength="100" placeholder="Transaction or receipt number">
+                    <input type="text" id="paymentReference" name="payment_reference" maxlength="100" value="<?= e($bookingFormValues['payment_reference'] ?? '') ?>" placeholder="Transaction or receipt number">
                 </div>
                 <div>
                     <label for="proofPayment">PROOF OF PAYMENT (OPTIONAL)</label>
                     <input type="file" id="proofPayment" name="proof_of_payment" accept=".jpg,.jpeg,.png,.pdf">
+                    <small>JPG, PNG, or PDF; maximum 5 MB. Re-select the file after a validation redirect.</small>
                 </div>
                 <div class="booking-full">
                     <label for="specialRequests">SPECIAL REQUESTS / GAD ACCOMMODATIONS</label>
-                    <textarea id="specialRequests" name="special_requests" rows="3" placeholder="Accessibility, pronoun preferences, solo traveler safety, or other requests"></textarea>
+                    <textarea id="specialRequests" name="special_requests" rows="3" maxlength="2000" placeholder="Accessibility, pronoun preferences, solo traveler safety, or other requests"><?= e($bookingFormValues['special_requests'] ?? '') ?></textarea>
                 </div>
                 <div class="booking-full booking-summary">
                     <div>Price per night: <strong id="nightPrice">₱<?= $selectedStay ? number_format((float) $selectedStay['price_per_night'], 2) : '0' ?></strong></div>
                     <div>Nights: <strong id="nightCount">0</strong></div>
+                    <div>Subtotal: <strong id="bookingSubtotal">₱0</strong></div>
+                    <div>Long-stay discount: <strong id="bookingDiscount">None</strong></div>
                     <div>Total: <strong id="bookingTotal">₱0</strong></div>
                 </div>
                 <button type="submit" class="book-button booking-full" id="submitBooking">Submit Booking</button>
             </div>
-            <p id="bookingMessage" style="margin-top:12px;"></p>
+            <p id="bookingMessage" role="alert" style="margin-top:12px;"><?= e($bookingFormError) ?></p>
         </form>
     </div>
 </div>
@@ -1771,6 +1831,8 @@ if ($destination !== '') {
     const checkIn = document.getElementById('checkIn');
     const checkOut = document.getElementById('checkOut');
     const nightCount = document.getElementById('nightCount');
+    const bookingSubtotal = document.getElementById('bookingSubtotal');
+    const bookingDiscount = document.getElementById('bookingDiscount');
     const bookingTotal = document.getElementById('bookingTotal');
     let selectedPrice = <?= $selectedStay ? (float) $selectedStay['price_per_night'] : 0 ?>;
 
@@ -1809,18 +1871,35 @@ if ($destination !== '') {
     function calculateTotal() {
         if (!checkIn.value || !checkOut.value) {
             nightCount.textContent = '0';
+            bookingSubtotal.textContent = '₱0';
+            bookingDiscount.textContent = 'None';
             bookingTotal.textContent = '₱0';
             return;
         }
         const nights = (checkOut.valueAsNumber - checkIn.valueAsNumber) / 86400000;
         if (Number.isInteger(nights) && nights > 0) {
+            const subtotal = nights * selectedPrice;
+            const discountPercentage = nights >= 10 ? 20 : (nights > 5 ? 10 : 0);
+            const discountAmount = subtotal * discountPercentage / 100;
             nightCount.textContent = nights;
-            bookingTotal.textContent = '₱' + (nights * selectedPrice).toLocaleString(undefined, {
+            bookingSubtotal.textContent = '₱' + subtotal.toLocaleString(undefined, {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+            });
+            bookingDiscount.textContent = discountPercentage > 0
+                ? discountPercentage + '% (-₱' + discountAmount.toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2
+                }) + ')'
+                : 'None';
+            bookingTotal.textContent = '₱' + (subtotal - discountAmount).toLocaleString(undefined, {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2
             });
         } else {
             nightCount.textContent = '0';
+            bookingSubtotal.textContent = '₱0';
+            bookingDiscount.textContent = 'None';
             bookingTotal.textContent = '₱0';
         }
     }

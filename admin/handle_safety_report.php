@@ -14,19 +14,37 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit('Method not allowed.');
 }
 
-if (!hash_equals($_SESSION['csrf_token'] ?? '', $_POST['csrf_token'] ?? '')) {
+$sessionToken = $_SESSION['csrf_token'] ?? null;
+$submittedToken = $_POST['csrf_token'] ?? null;
+if (
+    !is_string($sessionToken)
+    || !is_string($submittedToken)
+    || $sessionToken === ''
+    || $submittedToken === ''
+    || !hash_equals($sessionToken, $submittedToken)
+) {
     $_SESSION['admin_report_message'] = 'Your form expired. Please refresh and try again.';
     header('Location: safety_reports.php');
     exit;
 }
 
-$reportId = filter_var($_POST['report_id'] ?? null, FILTER_VALIDATE_INT);
-$targetRoomId = filter_var($_POST['target_room_id'] ?? 0, FILTER_VALIDATE_INT);
-$status = trim($_POST['status'] ?? '');
-$response = trim($_POST['admin_response'] ?? '');
+$reportId = filter_var(
+    $_POST['report_id'] ?? null,
+    FILTER_VALIDATE_INT,
+    ['options' => ['min_range' => 1]]
+);
+$targetRoomId = filter_var(
+    $_POST['target_room_id'] ?? '0',
+    FILTER_VALIDATE_INT,
+    ['options' => ['min_range' => 0]]
+);
+$statusValue = $_POST['status'] ?? '';
+$responseValue = $_POST['admin_response'] ?? '';
+$status = is_string($statusValue) ? trim($statusValue) : '';
+$response = is_string($responseValue) ? trim($responseValue) : '';
 
-if (!$reportId || $targetRoomId === false || $targetRoomId < 0
-    || !in_array($status, ['new', 'in_review', 'resolved', 'closed'], true)
+if ($reportId === false || $targetRoomId === false
+    || !in_array($status, ['pending', 'reviewed', 'resolved'], true)
     || strlen($response) < 3 || strlen($response) > 2000) {
     $_SESSION['admin_report_message'] = 'Choose a valid status and provide a response of 3–2000 characters.';
     header('Location: safety_reports.php');

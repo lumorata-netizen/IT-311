@@ -14,9 +14,8 @@ class Booking
         $this->connection = $database->connect();
     }
 
-    public function getRoomByListing($listingId)
+    public function getRoomByListing(int $listingId): ?array
     {
-        $listingId = (int) $listingId;
         $sql = "SELECT r.room_id, r.room_name, r.price_per_night, r.capacity,
                        p.property_id, p.property_name, p.address, p.city
                 FROM rooms r
@@ -33,30 +32,32 @@ class Booking
         return $room ?: null;
     }
 
-    public function create($guestId, $roomId, $checkIn, $checkOut, $guests, $paymentMethod, $specialRequests, $paymentReference = null, $proofOfPayment = null)
-    {
+    public function create(
+        int $guestId,
+        int $roomId,
+        string $checkIn,
+        string $checkOut,
+        int $guests,
+        string $paymentMethod,
+        string $specialRequests,
+        ?string $paymentReference = null,
+        ?string $proofOfPayment = null
+    ): array {
+        if ($guestId < 1 || $roomId < 1 || empty($checkIn) || empty($checkOut)) {
+            return ['success' => false, 'message' => 'Choose a stay and enter both stay dates.'];
+        }
+
         $room = $this->getRoomByListing($roomId);
         if (!$room) {
             return ['success' => false, 'message' => 'The selected accommodation is unavailable.'];
         }
 
-        $checkInTime = strtotime($checkIn);
-        $checkOutTime = strtotime($checkOut);
-        $today = strtotime(date('Y-m-d'));
-
-        $checkInDate = DateTime::createFromFormat('Y-m-d', $checkIn);
-        $checkOutDate = DateTime::createFromFormat('Y-m-d', $checkOut);
-        $validCheckInFormat = $checkInDate
-            && $checkInDate->format('Y-m-d') === $checkIn;
-        $validCheckOutFormat = $checkOutDate
-            && $checkOutDate->format('Y-m-d') === $checkOut;
-
-        if (!$validCheckInFormat || !$validCheckOutFormat
-            || !$checkInTime || !$checkOutTime || $checkInTime < $today) {
-            return ['success' => false, 'message' => 'Check-in must be today or a future date.'];
-        }
-        if ($checkOutTime <= $checkInTime) {
-            return ['success' => false, 'message' => 'Check-out must be after check-in.'];
+        $nights = self::calculateNights($checkIn, $checkOut);
+        if ($nights === null) {
+            return [
+                'success' => false,
+                'message' => 'Enter valid stay dates: check-in must be today or later, and check-out must be after check-in.'
+            ];
         }
         if ($guests < 1 || $guests > (int) $room['capacity']) {
             return ['success' => false, 'message' => 'Number of guests exceeds room capacity.'];
@@ -64,10 +65,22 @@ class Booking
         if (!in_array($paymentMethod, ['cash', 'bank_transfer', 'other'], true)) {
             return ['success' => false, 'message' => 'Invalid payment method.'];
         }
+        if (strlen($paymentReference ?? '') > 100 || strlen($specialRequests) > 2000) {
+            return ['success' => false, 'message' => 'Payment reference or special request is too long.'];
+        }
 
-        $nights = (int) (($checkOutTime - $checkInTime) / 86400);
-        $totalPrice = $nights * (float) $room['price_per_night'];
+        $priceBreakdown = self::calculatePriceBreakdown(
+            (float) $room['price_per_night'],
+            $nights
+        );
+        $totalPrice = $priceBreakdown['total'];
         $reference = 'HM-' . strtoupper(bin2hex(random_bytes(5)));
+        $message = 'Booking submitted successfully.';
+        if ($priceBreakdown['discount_percentage'] > 0) {
+            $message .= ' A ' . number_format($priceBreakdown['discount_percentage'], 0)
+                . '% long-stay discount saved you ₱'
+                . number_format($priceBreakdown['discount_amount'], 2) . '.';
+        }
 
         $this->connection->begin_transaction();
 
@@ -75,11 +88,12 @@ class Booking
             $sql = "INSERT INTO bookings
                     (booking_reference, guest_id, room_id, check_in, check_out,
                      number_of_guests, price_per_night, total_price,
+                     discount_percentage, discount_amount,
                      booking_status, special_requests)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)";
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)";
             $statement = $this->connection->prepare($sql);
             $statement->bind_param(
-                'siissidds',
+                'siissidddds',
                 $reference,
                 $guestId,
                 $roomId,
@@ -88,6 +102,8 @@ class Booking
                 $guests,
                 $room['price_per_night'],
                 $totalPrice,
+                $priceBreakdown['discount_percentage'],
+                $priceBreakdown['discount_amount'],
                 $specialRequests
             );
             $statement->execute();
@@ -113,8 +129,11 @@ class Booking
             $this->connection->commit();
             return [
                 'success' => true,
-                'message' => 'Booking submitted successfully.',
+                'message' => $message,
                 'booking_reference' => $reference,
+                'subtotal' => $priceBreakdown['subtotal'],
+                'discount_percentage' => $priceBreakdown['discount_percentage'],
+                'discount_amount' => $priceBreakdown['discount_amount'],
                 'total_price' => $totalPrice
             ];
         } catch (Throwable $e) {
@@ -124,17 +143,81 @@ class Booking
         }
     }
 
-    public function getGuestBookings($guestId)
+    public static function calculateNights(string $checkIn, string $checkOut): ?int
+    {
+        $checkInDate = self::parseDate($checkIn);
+        $checkOutDate = self::parseDate($checkOut);
+        $today = new DateTimeImmutable('today', new DateTimeZone('Asia/Manila'));
+
+        if (
+            $checkInDate === null
+            || $checkOutDate === null
+            || $checkInDate < $today
+            || $checkOutDate <= $checkInDate
+        ) {
+            return null;
+        }
+
+        return (int) $checkInDate->diff($checkOutDate)->days;
+    }
+
+    public static function discountPercentageForNights(int $nights): float
+    {
+        if ($nights >= 10) {
+            return 20.0;
+        } elseif ($nights > 5) {
+            return 10.0;
+        }
+
+        return 0.0;
+    }
+
+    public static function calculatePriceBreakdown(float $pricePerNight, int $nights): array
+    {
+        if ($pricePerNight < 0 || $nights < 1) {
+            throw new InvalidArgumentException('Price must be non-negative and nights must be positive.');
+        }
+
+        $subtotal = round($pricePerNight * $nights, 2);
+        $discountPercentage = self::discountPercentageForNights($nights);
+        $discountAmount = round($subtotal * ($discountPercentage / 100), 2);
+
+        return [
+            'subtotal' => $subtotal,
+            'discount_percentage' => $discountPercentage,
+            'discount_amount' => $discountAmount,
+            'total' => round($subtotal - $discountAmount, 2)
+        ];
+    }
+
+    private static function parseDate(string $value): ?DateTimeImmutable
+    {
+        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+        $errors = DateTimeImmutable::getLastErrors();
+
+        if (
+            $date === false
+            || ($errors !== false && ($errors['warning_count'] > 0 || $errors['error_count'] > 0))
+            || $date->format('Y-m-d') !== $value
+        ) {
+            return null;
+        }
+
+        return $date;
+    }
+
+    public function getGuestBookings(int $guestId): array
     {
         $sql = "SELECT b.booking_id, b.booking_reference, b.check_in, b.check_out,
                        DATEDIFF(b.check_out, b.check_in) AS nights,
-                       b.number_of_guests, b.total_price, b.booking_status,
+                       b.number_of_guests, b.price_per_night, b.total_price,
+                       b.discount_percentage, b.discount_amount, b.booking_status,
                        b.special_requests, p.property_name, r.room_name,
                        CASE
                            WHEN b.booking_status IN ('confirmed', 'checked_in')
-                             AND b.check_in <= CURDATE() AND b.check_out > CURDATE()
+                             AND b.check_out > CURDATE()
                            THEN 1 ELSE 0
-                       END AS is_active_stay,
+                       END AS is_reportable_stay,
                        pay.payment_method, pay.payment_reference, pay.payment_status
                 FROM bookings b
                 INNER JOIN rooms r ON r.room_id = b.room_id

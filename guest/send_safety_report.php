@@ -14,7 +14,15 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit('Method not allowed.');
 }
 
-if (!hash_equals($_SESSION['csrf_token'] ?? '', $_POST['csrf_token'] ?? '')) {
+$sessionToken = $_SESSION['csrf_token'] ?? null;
+$submittedToken = $_POST['csrf_token'] ?? null;
+if (
+    !is_string($sessionToken)
+    || !is_string($submittedToken)
+    || $sessionToken === ''
+    || $submittedToken === ''
+    || !hash_equals($sessionToken, $submittedToken)
+) {
     $_SESSION['safety_report_message'] = 'Your form expired. Please try again.';
     header('Location: dashboard.php#safety');
     exit;
@@ -27,13 +35,26 @@ $categories = [
     'accommodation',
     'other'
 ];
-$bookingId = filter_var($_POST['booking_id'] ?? null, FILTER_VALIDATE_INT);
-$category = trim($_POST['category'] ?? '');
-$description = trim($_POST['description'] ?? '');
+$bookingId = filter_var(
+    $_POST['booking_id'] ?? null,
+    FILTER_VALIDATE_INT,
+    ['options' => ['min_range' => 1]]
+);
+$categoryValue = $_POST['category'] ?? '';
+$descriptionValue = $_POST['description'] ?? '';
+$category = is_string($categoryValue) ? trim($categoryValue) : '';
+$description = is_string($descriptionValue) ? trim($descriptionValue) : '';
+$formValues = [
+    'booking_id' => is_string($_POST['booking_id'] ?? null) ? trim($_POST['booking_id']) : '',
+    'category' => $category,
+    'description' => $description,
+    'wants_room_change' => isset($_POST['wants_room_change']) ? '1' : '0'
+];
 
-if (!$bookingId || !in_array($category, $categories, true)
+if ($bookingId === false || !in_array($category, $categories, true)
     || strlen($description) < 10 || strlen($description) > 5000) {
-    $_SESSION['safety_report_message'] = 'Please select your active stay and a category, and provide 10–5000 characters about the concern.';
+    $_SESSION['safety_report_form_values'] = $formValues;
+    $_SESSION['safety_report_message'] = 'Please select a confirmed stay and a category, and provide 10–5000 characters about the concern.';
     header('Location: dashboard.php#safety');
     exit;
 }
@@ -46,11 +67,16 @@ try {
         $description,
         isset($_POST['wants_room_change']) ? 1 : 0
     );
-    $_SESSION['safety_report_message'] = $created
-        ? 'Your report was sent privately to the administration team.'
-        : 'Reports can only be sent for your active confirmed stay.';
+    if ($created) {
+        unset($_SESSION['safety_report_form_values']);
+        $_SESSION['safety_report_message'] = 'Your report was sent privately to the administration team.';
+    } else {
+        $_SESSION['safety_report_form_values'] = $formValues;
+        $_SESSION['safety_report_message'] = 'Reports can only be sent for a confirmed upcoming or current stay.';
+    }
 } catch (Throwable $e) {
     error_log('Guest safety report submission failed: ' . $e->getMessage());
+    $_SESSION['safety_report_form_values'] = $formValues;
     $_SESSION['safety_report_message'] = 'We could not send your report right now. Please try again.';
 }
 
